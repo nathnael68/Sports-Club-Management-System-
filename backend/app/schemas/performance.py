@@ -3,7 +3,7 @@ from typing import Optional
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 class PerformanceCreate(BaseModel):
-    athlete_id: int
+    athlete_id: Optional[int] = None
     recorded_at: Optional[date] = None
     session_id: Optional[int] = None
     competition_id: Optional[int] = None

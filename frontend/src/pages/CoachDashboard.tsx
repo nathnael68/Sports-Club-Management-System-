@@ -260,6 +260,7 @@ export default function CoachDashboard() {
     if (!selectedAthleteId) return
     try {
       await api.post(`/athletes/${selectedAthleteId}/performance`, {
+        athlete_id: selectedAthleteId,
         distance_km: Number(perfDistance),
         top_speed_kmh: Number(perfSpeed),
         training_load: Number(perfLoad),

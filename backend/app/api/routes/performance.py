@@ -19,6 +19,8 @@ def create_performance(
     _: User = Depends(require_permission("performance:write")),
 ):
     data = payload.model_dump()
+    if not data.get("athlete_id"):
+        raise HTTPException(status_code=400, detail="athlete_id is required")
     if not data.get("recorded_at"):
         data["recorded_at"] = date.today()
     rec = PerformanceRecord(**data)

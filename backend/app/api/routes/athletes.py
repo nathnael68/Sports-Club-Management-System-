@@ -1,3 +1,4 @@
+from datetime import date
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
@@ -7,7 +8,7 @@ from app.db.base import get_db
 from app.models import User, Athlete, PerformanceRecord, Attendance, TrainingSession
 from app.schemas import (
     AthleteCreate, AthleteOut, AthleteUpdate,
-    PerformanceOut, AttendanceOut, TrainingSessionOut,
+    PerformanceCreate, PerformanceOut, AttendanceOut, TrainingSessionOut,
 )
 
 router = APIRouter(prefix="/athletes", tags=["athletes"])
@@ -120,6 +121,44 @@ def get_athlete(
     if not athlete:
         raise HTTPException(status_code=404, detail="Athlete not found")
     return athlete
+
+
+@router.get("/{athlete_id}/performance", response_model=list[PerformanceOut])
+def get_athlete_performance(
+    athlete_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_permission("performance:read")),
+):
+    athlete = db.get(Athlete, athlete_id)
+    if not athlete:
+        raise HTTPException(status_code=404, detail="Athlete not found")
+    return (
+        db.query(PerformanceRecord)
+        .filter(PerformanceRecord.athlete_id == athlete.id)
+        .order_by(PerformanceRecord.recorded_at.desc())
+        .all()
+    )
+
+
+@router.post("/{athlete_id}/performance", response_model=PerformanceOut)
+def create_athlete_performance(
+    athlete_id: int,
+    payload: PerformanceCreate,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_permission("performance:write")),
+):
+    athlete = db.get(Athlete, athlete_id)
+    if not athlete:
+        raise HTTPException(status_code=404, detail="Athlete not found")
+    data = payload.model_dump(exclude_unset=True)
+    data["athlete_id"] = athlete_id
+    if not data.get("recorded_at"):
+        data["recorded_at"] = date.today()
+    rec = PerformanceRecord(**data)
+    db.add(rec)
+    db.commit()
+    db.refresh(rec)
+    return rec
 
 
 @router.put("/{athlete_id}", response_model=AthleteOut)
