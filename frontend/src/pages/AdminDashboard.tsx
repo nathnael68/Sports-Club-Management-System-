@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { useLocation } from 'react-router-dom'
 import SidebarLayout, { type SidebarNavItem } from '../components/layout/SidebarLayout'
 import api from '../api/client'
+import { formatApiError } from '../utils/error'
 import {
   StatCard,
   SectionHeader,
@@ -141,7 +142,7 @@ export default function AdminDashboard() {
       setShowAddModal(false)
       fetchData()
     } catch (err: any) {
-      setCreateMsg({ text: err.response?.data?.detail || 'Failed to create user', isError: true })
+      setCreateMsg({ text: formatApiError(err, 'Failed to create user'), isError: true })
     } finally {
       setCreating(false)
     }
@@ -163,7 +164,7 @@ export default function AdminDashboard() {
       setMemberships(prev => [res.data, ...prev])
       setShowAddMembership(false)
     } catch (err: any) {
-      setMemMsg({ text: err.response?.data?.detail || 'Error creating membership', isError: true })
+      setMemMsg({ text: formatApiError(err, 'Error creating membership'), isError: true })
     }
   }
 
@@ -174,7 +175,7 @@ export default function AdminDashboard() {
         prev.map(u => (u.id === user.id ? { ...u, is_active: true } : u))
       )
     } catch (err: any) {
-      alert(err.response?.data?.detail || 'Failed to accept user')
+      alert(formatApiError(err, 'Failed to accept user'))
     }
   }
 
@@ -186,7 +187,7 @@ export default function AdminDashboard() {
       await api.delete(`/users/${user.id}`)
       setUsers(prev => prev.filter(u => u.id !== user.id))
     } catch (err: any) {
-      alert(err.response?.data?.detail || 'Failed to decline user')
+      alert(formatApiError(err, 'Failed to decline user'))
     }
   }
 
@@ -197,7 +198,7 @@ export default function AdminDashboard() {
         prev.map(u => (u.id === user.id ? { ...u, is_active: !u.is_active } : u))
       )
     } catch (err: any) {
-      alert(err.response?.data?.detail || 'Failed to update user status')
+      alert(formatApiError(err, 'Failed to update user status'))
     }
   }
 
@@ -207,7 +208,7 @@ export default function AdminDashboard() {
       await api.delete(`/users/${userId}`)
       setUsers(prev => prev.filter(u => u.id !== userId))
     } catch (err: any) {
-      alert(err.response?.data?.detail || 'Failed to delete user')
+      alert(formatApiError(err, 'Failed to delete user'))
     }
   }
 

@@ -1,4 +1,5 @@
 from enum import Enum
+from typing import Any
 
 
 class Role(str, Enum):
@@ -22,13 +23,14 @@ ROLE_PERMISSIONS: dict[Role, set[str]] = {
     },
     Role.ATHLETE: {
         "athlete:read:self", "performance:read:self",
-        "attendance:read:self", "attendance:write:self", "attendance:write",
+        "attendance:read:self", "attendance:write:self",
         "training:read:self", "ml:read:self",
     },
     Role.PHYSIOTHERAPIST: {
         "athlete:read", "injury:read", "injury:write",
         "performance:read", "ml:read",
-        "facility:read", "equipment:read",
+        "facility:read", "facility:write",
+        "equipment:read", "equipment:write",
         "membership:read", "membership:write",
     },
     Role.STAFF: {
@@ -42,17 +44,14 @@ ROLE_PERMISSIONS: dict[Role, set[str]] = {
 }
 
 
-def has_permission(role: Role | str, permission: str) -> bool:
-    print(f"DEBUG has_permission: role={role!r}, type={type(role)}, permission={permission!r}")
+def has_permission(role: Role | str | Any, permission: str) -> bool:
     role_val = role.value if hasattr(role, "value") else str(role)
     if role_val.startswith("Role."):
         role_val = role_val.replace("Role.", "").lower()
-    
+
     for r, perms in ROLE_PERMISSIONS.items():
         r_val = r.value if hasattr(r, "value") else str(r)
         if r_val == role_val or str(r) == role_val:
             if "*" in perms or permission in perms:
-                print("DEBUG has_permission: True")
                 return True
-    print("DEBUG has_permission: False")
     return False

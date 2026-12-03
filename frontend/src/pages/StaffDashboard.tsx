@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import SidebarLayout, { type SidebarNavItem } from '../components/layout/SidebarLayout'
 import api from '../api/client'
+import { formatApiError } from '../utils/error'
 import {
   StatCard,
   SectionHeader,
@@ -144,7 +145,7 @@ export default function StaffDashboard() {
       setBodyPart('')
       setNotes('')
     } catch (err: any) {
-      setInjuryMsg({ text: err.response?.data?.detail || 'Error logging injury', isError: true })
+      setInjuryMsg({ text: formatApiError(err, 'Error logging injury'), isError: true })
     }
   }
 
@@ -177,7 +178,7 @@ export default function StaffDashboard() {
       setFacLocation('')
       setFacCapacity('')
     } catch (err: any) {
-      setFacMsg({ text: err.response?.data?.detail || 'Error creating facility', isError: true })
+      setFacMsg({ text: formatApiError(err, 'Error creating facility'), isError: true })
     }
   }
 
@@ -208,7 +209,7 @@ export default function StaffDashboard() {
       setEqName('')
       setEqCategory('')
     } catch (err: any) {
-      setEqMsg({ text: err.response?.data?.detail || 'Error adding equipment', isError: true })
+      setEqMsg({ text: formatApiError(err, 'Error adding equipment'), isError: true })
     }
   }
 

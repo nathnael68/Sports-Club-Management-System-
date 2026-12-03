@@ -25,10 +25,11 @@ wheels/
 *.egg
 .pytest_cache/
 
-# Databases & Local Logs
+# Databases, ML Runtime Artifacts & Local Logs
 *.sqlite3
 *.db
 *.log
+*.joblib
 
 # Node & Frontend
 node_modules/

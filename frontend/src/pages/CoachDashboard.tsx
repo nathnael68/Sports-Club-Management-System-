@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback } from 'react'
 import { Link } from 'react-router-dom'
 import SidebarLayout, { type SidebarNavItem } from '../components/layout/SidebarLayout'
 import api from '../api/client'
+import { buildWorkloadSeries, type TelemetryEntry } from '../utils/workload'
+import { formatApiError } from '../utils/error'
 import {
   StatCard,
   SectionHeader,
@@ -48,6 +50,7 @@ interface Athlete {
   jersey_number?: number
   playing_position?: string
   full_name?: string
+  email?: string
   height_cm?: number
   weight_kg?: number
   nationality?: string
@@ -78,6 +81,10 @@ interface AthleteMLOverview {
   injury_risk_probability?: number
   risk_level?: string
   predicted_fitness_score?: number
+  acwr?: number
+  atl?: number
+  ctl28?: number
+  has_telemetry?: boolean
   recommendations?: string[]
 }
 
@@ -95,9 +102,10 @@ export default function CoachDashboard() {
   const [activeTab, setActiveTab] = useState<string>('overview')
   const [sessions, setSessions] = useState<TrainingSession[]>([])
   const [athletes, setAthletes] = useState<Athlete[]>([])
-  const [, setModels] = useState<MLModel[]>([])
+  const [models, setModels] = useState<MLModel[]>([])
   const [mlOverviews, setMlOverviews] = useState<AthleteMLOverview[]>([])
   const [competitions, setCompetitions] = useState<Competition[]>([])
+  const [squadPerformances, setSquadPerformances] = useState<TelemetryEntry[]>([])
   const [loading, setLoading] = useState(true)
   const [trainingMl, setTrainingMl] = useState(false)
   const [trainMessage, setTrainMessage] = useState('')
@@ -157,16 +165,18 @@ export default function CoachDashboard() {
   const fetchInitialData = useCallback(async () => {
     setLoading(true)
     try {
-      const [sessionsRes, athletesRes, modelsRes, compRes] = await Promise.all([
+      const [sessionsRes, athletesRes, modelsRes, compRes, perfRes] = await Promise.all([
         api.get('/training').catch(() => ({ data: [] })),
         api.get('/athletes').catch(() => ({ data: [] })),
         api.get('/ml/models').catch(() => ({ data: [] })),
         api.get('/competitions').catch(() => ({ data: [] })),
+        api.get('/performance').catch(() => ({ data: [] })),
       ])
       setSessions(sessionsRes.data)
       setAthletes(athletesRes.data)
       setModels(modelsRes.data)
       setCompetitions(compRes.data)
+      setSquadPerformances(perfRes.data)
 
       if (sessionsRes.data.length > 0) {
         setSelectedSessionId(sessionsRes.data[0].id)
@@ -193,24 +203,28 @@ export default function CoachDashboard() {
   }, [])
 
   const fetchMLInsights = async (athleteList: Athlete[]) => {
-    const overviews: AthleteMLOverview[] = []
-    for (const ath of athleteList) {
-      try {
+    const overviews = await Promise.all(
+      athleteList.map(async (ath): Promise<AthleteMLOverview> => {
         const [injuryRes, perfRes, recRes] = await Promise.all([
           api.get(`/ml/predict/injury/${ath.id}`).catch(() => null),
           api.get(`/ml/predict/performance/${ath.id}`).catch(() => null),
           api.get(`/ml/recommendations/${ath.id}`).catch(() => null),
         ])
-        overviews.push({
+        const feats = injuryRes?.data?.features || {}
+        return {
           athlete_id: ath.id,
           athlete_name: ath.full_name || `Athlete #${ath.id}`,
           injury_risk_probability: injuryRes?.data?.injury_risk_probability,
           risk_level: injuryRes?.data?.risk_level,
           predicted_fitness_score: perfRes?.data?.predicted_fitness_score,
+          acwr: feats.acwr,
+          atl: feats.atl,
+          ctl28: feats.ctl28,
+          has_telemetry: injuryRes?.data?.has_telemetry ?? (feats.has_telemetry > 0.5),
           recommendations: recRes?.data?.recommendations || [],
-        })
-      } catch (err) {}
-    }
+        }
+      })
+    )
     setMlOverviews(overviews)
   }
 
@@ -229,7 +243,7 @@ export default function CoachDashboard() {
       setAttMessage({ text: 'Attendance recorded successfully', isError: false })
       fetchSessionAttendance(Number(selectedSessionId))
     } catch (err: any) {
-      setAttMessage({ text: err.response?.data?.detail || 'Error logging attendance', isError: true })
+      setAttMessage({ text: formatApiError(err, 'Error logging attendance'), isError: true })
     }
   }
 
@@ -250,7 +264,7 @@ export default function CoachDashboard() {
       setTsFocus('')
       setSelectedSessionId(res.data.id)
     } catch (err: any) {
-      setTsMsg({ text: err.response?.data?.detail || 'Error scheduling session', isError: true })
+      setTsMsg({ text: formatApiError(err, 'Error scheduling session'), isError: true })
     }
   }
 
@@ -259,20 +273,21 @@ export default function CoachDashboard() {
     setPerfMsg(null)
     if (!selectedAthleteId) return
     try {
-      await api.post(`/athletes/${selectedAthleteId}/performance`, {
+      const perfRes = await api.post(`/athletes/${selectedAthleteId}/performance`, {
         athlete_id: selectedAthleteId,
         distance_km: Number(perfDistance),
         top_speed_kmh: Number(perfSpeed),
         training_load: Number(perfLoad),
         recorded_at: new Date().toISOString().split('T')[0],
       })
+      setSquadPerformances(prev => [perfRes.data, ...prev])
       setPerfMsg({ text: 'Performance metrics logged', isError: false })
       setPerfDistance('')
       setPerfSpeed('')
       setPerfLoad('')
       fetchMLInsights(athletes)
     } catch (err: any) {
-      setPerfMsg({ text: err.response?.data?.detail || 'Error logging performance', isError: true })
+      setPerfMsg({ text: formatApiError(err, 'Error logging performance'), isError: true })
     }
   }
 
@@ -291,7 +306,7 @@ export default function CoachDashboard() {
       setCompName('')
       setCompOpponent('')
     } catch (err: any) {
-      setCompMsg({ text: err.response?.data?.detail || 'Error creating competition', isError: true })
+      setCompMsg({ text: formatApiError(err, 'Error creating competition'), isError: true })
     }
   }
 
@@ -299,23 +314,29 @@ export default function CoachDashboard() {
     e.preventDefault()
     setAthMsg(null)
     try {
-      const userRes = await api.post('/users', {
-        full_name: athFullName,
-        email: athEmail,
-        password: athPassword,
-        role: 'athlete',
-        is_active: true,
-      })
+      let normalizedHeight: number | undefined = undefined
+      if (athHeight.trim() !== '') {
+        const rawH = Number(athHeight)
+        // Auto-convert meters (e.g. 1.82) to cm (182) if entered in meters
+        normalizedHeight = rawH > 0.5 && rawH < 3.0 ? Math.round(rawH * 1000) / 10 : rawH
+      }
+
       const athRes = await api.post('/athletes', {
-        user_id: userRes.data.id,
-        jersey_number: athJersey ? Number(athJersey) : undefined,
+        full_name: athFullName.trim(),
+        email: athEmail.trim(),
+        password: athPassword,
+        jersey_number: athJersey.trim() !== '' ? Number(athJersey) : undefined,
         playing_position: athPosition,
-        height_cm: athHeight ? Number(athHeight) : undefined,
-        weight_kg: athWeight ? Number(athWeight) : undefined,
-        nationality: athNationality || undefined,
+        height_cm: normalizedHeight,
+        weight_kg: athWeight.trim() !== '' ? Number(athWeight) : undefined,
+        nationality: athNationality.trim() || undefined,
       })
-      setAthMsg({ text: 'Athlete created successfully', isError: false })
-      setAthletes(prev => [...prev, athRes.data])
+      const updatedAthletes = [...athletes, athRes.data]
+      setAthletes(updatedAthletes)
+      setSelectedAthleteId(athRes.data.id)
+      setSearchRoster('')
+      setPosFilter('ALL')
+      setAthMsg({ text: `Athlete "${athRes.data.full_name}" registered successfully`, isError: false })
       setAthFullName('')
       setAthEmail('')
       setAthPassword('')
@@ -324,9 +345,9 @@ export default function CoachDashboard() {
       setAthWeight('')
       setAthNationality('')
       setShowAddAthlete(false)
-      fetchMLInsights([...athletes, athRes.data])
+      fetchMLInsights(updatedAthletes)
     } catch (err: any) {
-      setAthMsg({ text: err.response?.data?.detail || 'Error creating athlete', isError: true })
+      setAthMsg({ text: formatApiError(err, 'Error creating athlete'), isError: true })
     }
   }
 
@@ -334,13 +355,19 @@ export default function CoachDashboard() {
     setTrainingMl(true)
     setTrainMessage('')
     try {
-      await api.post('/ml/train')
-      setTrainMessage('Models retrained successfully on latest telemetry')
+      const trainRes = await api.post('/ml/train')
+      const injInfo = trainRes.data?.injury
+      const perfInfo = trainRes.data?.performance
+      setTrainMessage(
+        injInfo?.version
+          ? `Retrained v${injInfo.version} on ${injInfo.samples} samples (${injInfo.club_db_samples ?? 0} live club records) · AUC ${(injInfo.roc_auc * 100).toFixed(1)}% · R² ${(perfInfo?.r2_score * 100 || 0).toFixed(1)}%`
+          : 'Models retrained successfully on latest telemetry'
+      )
       const modelsRes = await api.get('/ml/models')
       setModels(modelsRes.data)
-      fetchMLInsights(athletes)
+      await fetchMLInsights(athletes)
     } catch (err: any) {
-      setTrainMessage(err.response?.data?.detail || 'Error retraining')
+      setTrainMessage(formatApiError(err, 'Error retraining'))
     } finally {
       setTrainingMl(false)
     }
@@ -559,7 +586,7 @@ export default function CoachDashboard() {
                       </DataTableCell>
                       <DataTableCell numeric>
                         <span className="font-mono font-bold text-brand-400">
-                          {item.predicted_fitness_score ? item.predicted_fitness_score.toFixed(1) : '72.0'} / 100
+                          {item.predicted_fitness_score !== undefined ? `${item.predicted_fitness_score.toFixed(1)} / 100` : '—'}
                         </span>
                       </DataTableCell>
                       <DataTableCell>
@@ -613,13 +640,23 @@ export default function CoachDashboard() {
             </div>
 
             <button
-              onClick={() => setShowAddAthlete(!showAddAthlete)}
+              onClick={() => {
+                setAthMsg(null)
+                setShowAddAthlete(!showAddAthlete)
+              }}
               className="btn-base h-9 px-4 bg-brand-600 hover:bg-brand-500 text-white text-sm font-semibold"
             >
               <Plus className="w-4 h-4" />
               {showAddAthlete ? 'Close Form' : 'Register New Player'}
             </button>
           </div>
+
+          {!showAddAthlete && athMsg && !athMsg.isError && (
+            <div className="p-3 rounded-xl text-sm font-medium bg-success-500/8 text-success-400 border border-success-500/15 flex items-center justify-between animate-fade-in">
+              <span>{athMsg.text}</span>
+              <button onClick={() => setAthMsg(null)} className="text-xs text-text-tertiary hover:text-text-primary">✕</button>
+            </div>
+          )}
 
           {/* Add Athlete Modal / Collapsible Form */}
           {showAddAthlete && (
@@ -632,7 +669,7 @@ export default function CoachDashboard() {
               <form onSubmit={handleCreateAthlete} className="space-y-3">
                 {athMsg && (
                   <div className={`p-2.5 rounded-lg text-sm font-medium ${athMsg.isError ? 'bg-danger-500/8 text-danger-400 border border-danger-500/15' : 'bg-success-500/8 text-success-400 border border-success-500/15'}`}>
-                    {athMsg.text}
+                    {String(athMsg.text)}
                   </div>
                 )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -664,7 +701,9 @@ export default function CoachDashboard() {
                   />
                   <input
                     type="number"
-                    placeholder="Jersey Number"
+                    min={1}
+                    max={99}
+                    placeholder="Jersey Number (1–99)"
                     value={athJersey}
                     onChange={e => setAthJersey(e.target.value)}
                     className="w-full py-2 px-3 rounded-lg input-human text-sm"
@@ -684,7 +723,9 @@ export default function CoachDashboard() {
                   <input
                     type="number"
                     step="0.1"
-                    placeholder="Height (cm)"
+                    min={51}
+                    max={249}
+                    placeholder="Height in cm (e.g. 180)"
                     value={athHeight}
                     onChange={e => setAthHeight(e.target.value)}
                     className="w-full py-2 px-3 rounded-lg input-human text-sm"
@@ -692,7 +733,9 @@ export default function CoachDashboard() {
                   <input
                     type="number"
                     step="0.1"
-                    placeholder="Weight (kg)"
+                    min={21}
+                    max={199}
+                    placeholder="Weight in kg (e.g. 75)"
                     value={athWeight}
                     onChange={e => setAthWeight(e.target.value)}
                     className="w-full py-2 px-3 rounded-lg input-human text-sm"
@@ -705,7 +748,7 @@ export default function CoachDashboard() {
                     className="w-full py-2 px-3 rounded-lg input-human text-sm"
                   />
                 </div>
-                <button className="btn-base w-full h-9 bg-brand-600 hover:bg-brand-500 text-white font-semibold">
+                <button type="submit" className="btn-base w-full h-9 bg-brand-600 hover:bg-brand-500 text-white font-semibold">
                   <Plus className="w-4 h-4" /> Save Athlete Profile
                 </button>
               </form>
@@ -747,7 +790,7 @@ export default function CoachDashboard() {
                           <div className="font-semibold text-text-primary">
                             {ath.full_name}
                           </div>
-                          <div className="text-xs text-text-tertiary">{ath.user?.email}</div>
+                          <div className="text-xs text-text-tertiary">{ath.email || ath.user?.email}</div>
                         </DataTableCell>
                         <DataTableCell>
                           <Badge variant="brand">{ath.playing_position || 'FWD'}</Badge>
@@ -1062,12 +1105,12 @@ export default function CoachDashboard() {
                       </DataTableCell>
                       <DataTableCell numeric>
                         <span className="font-mono font-bold text-brand-400">
-                          {ml?.predicted_fitness_score ? ml.predicted_fitness_score.toFixed(1) : '72.0'} / 100
+                          {ml?.predicted_fitness_score !== undefined ? `${ml.predicted_fitness_score.toFixed(1)} / 100` : '—'}
                         </span>
                       </DataTableCell>
                       <DataTableCell>
                         <Badge variant={ml?.risk_level === 'high' ? 'danger' : ml?.risk_level === 'moderate' ? 'warning' : 'success'}>
-                          {ml?.risk_level || 'optimal'}
+                          {ml?.risk_level ? `${ml.risk_level.toUpperCase()} (${((ml.injury_risk_probability ?? 0) * 100).toFixed(0)}%)` : '—'}
                         </Badge>
                       </DataTableCell>
                     </DataTableRow>
@@ -1080,7 +1123,17 @@ export default function CoachDashboard() {
       )}
 
       {/* VIEW 5: AI & PREDICTIVE INSIGHTS */}
-      {activeTab === 'ai_insights' && (
+      {activeTab === 'ai_insights' && (() => {
+        const latestInjModel = models.find(m => m.model_type === 'injury')
+        const latestPerfModel = models.find(m => m.model_type === 'performance')
+        const parseMetrics = (raw?: string) => {
+          if (!raw) return null
+          try { return typeof raw === 'string' ? JSON.parse(raw) : raw } catch { return null }
+        }
+        const injMetrics = parseMetrics(latestInjModel?.metrics)
+        const perfMetrics = parseMetrics(latestPerfModel?.metrics)
+
+        return (
         <div className="space-y-6 animate-fade-in">
           {/* Top Control Bar */}
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-4 rounded-xl bg-bg-surface border border-border-default">
@@ -1090,10 +1143,10 @@ export default function CoachDashboard() {
                 Machine Learning Predictive Engine
               </h3>
               <p className="text-xs text-text-secondary mt-0.5">
-                Evaluates rolling ACWR workload ratios against clinical injury risk models
+                Live RandomForest & GradientBoosting models trained on club SQLite telemetry + clinical workload dataset
               </p>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               {trainMessage && <span className="text-xs font-semibold text-brand-400">{trainMessage}</span>}
               <button
                 onClick={handleRetrainModels}
@@ -1106,8 +1159,54 @@ export default function CoachDashboard() {
             </div>
           </div>
 
+          {/* Active Trained Model Telemetry Cards */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <Card className="p-4 flex items-center justify-between">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-text-tertiary">Injury Risk Classifier</span>
+                  <Badge variant="brand">v{latestInjModel?.version || '1.1.0'}</Badge>
+                </div>
+                <div className="text-sm font-semibold text-text-primary mt-1">
+                  Random Forest · {injMetrics?.samples ?? '—'} samples ({injMetrics?.club_db_samples ?? 0} live club records)
+                </div>
+                <div className="text-[11px] text-text-tertiary mt-0.5">
+                  {latestInjModel?.trained_at ? `Last trained: ${new Date(latestInjModel.trained_at).toLocaleString()}` : 'Ready'}
+                </div>
+              </div>
+              <div className="text-right font-mono">
+                <div className="text-lg font-extrabold text-success-400">
+                  {injMetrics?.roc_auc !== undefined ? `${(injMetrics.roc_auc * 100).toFixed(1)}%` : '—'}
+                </div>
+                <div className="text-[10px] uppercase text-text-tertiary">ROC-AUC · Acc {injMetrics?.accuracy !== undefined ? `${(injMetrics.accuracy * 100).toFixed(1)}%` : '—'}</div>
+              </div>
+            </Card>
+
+            <Card className="p-4 flex items-center justify-between">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-text-tertiary">Match Readiness Regressor</span>
+                  <Badge variant="success">v{latestPerfModel?.version || '1.1.0'}</Badge>
+                </div>
+                <div className="text-sm font-semibold text-text-primary mt-1">
+                  Gradient Boosting · {perfMetrics?.samples ?? '—'} samples ({perfMetrics?.club_db_samples ?? 0} live club records)
+                </div>
+                <div className="text-[11px] text-text-tertiary mt-0.5">
+                  {latestPerfModel?.trained_at ? `Last trained: ${new Date(latestPerfModel.trained_at).toLocaleString()}` : 'Ready'}
+                </div>
+              </div>
+              <div className="text-right font-mono">
+                <div className="text-lg font-extrabold text-brand-400">
+                  {perfMetrics?.r2_score !== undefined ? `${(perfMetrics.r2_score * 100).toFixed(1)}%` : '—'}
+                </div>
+                <div className="text-[10px] uppercase text-text-tertiary">R² Fit · MAE ±{perfMetrics?.mae !== undefined ? Number(perfMetrics.mae).toFixed(2) : '—'}</div>
+              </div>
+            </Card>
+          </div>
+
           {/* Interactive Recharts Workload & ACWR Progression Chart */}
           <WorkloadChart
+            data={buildWorkloadSeries(squadPerformances)}
             title="Squad Workload & ACWR Fatigue Trend"
             subtitle="7-Day Acute Load vs 28-Day Chronic Baseline across active squad"
           />
@@ -1120,6 +1219,7 @@ export default function CoachDashboard() {
                   <DataTableHeader>Athlete</DataTableHeader>
                   <DataTableHeader>Injury Risk Tier</DataTableHeader>
                   <DataTableHeader numeric>Risk Probability</DataTableHeader>
+                  <DataTableHeader numeric>ACWR (ATL / CTL)</DataTableHeader>
                   <DataTableHeader numeric>Predicted Fitness</DataTableHeader>
                   <DataTableHeader>AI Recommendation</DataTableHeader>
                 </tr>
@@ -1147,12 +1247,24 @@ export default function CoachDashboard() {
                       </DataTableCell>
                       <DataTableCell numeric>
                         <span className={`font-mono font-bold ${isHigh ? 'text-danger-400' : isMod ? 'text-warning-400' : 'text-success-400'}`}>
-                          {item.injury_risk_probability ? (item.injury_risk_probability * 100).toFixed(1) : '15.0'}%
+                          {item.injury_risk_probability !== undefined ? `${(item.injury_risk_probability * 100).toFixed(1)}%` : '—'}
                         </span>
                       </DataTableCell>
                       <DataTableCell numeric>
+                        {item.has_telemetry ? (
+                          <span className="font-mono text-xs text-text-secondary">
+                            <strong className={item.acwr && item.acwr >= 1.3 ? 'text-danger-400' : item.acwr && item.acwr >= 1.18 ? 'text-warning-400' : 'text-text-primary'}>
+                              {item.acwr?.toFixed(2)}
+                            </strong>{' '}
+                            ({Math.round(item.atl || 0)}/{Math.round(item.ctl28 || 0)})
+                          </span>
+                        ) : (
+                          <span className="text-xs text-text-tertiary">No GPS logs</span>
+                        )}
+                      </DataTableCell>
+                      <DataTableCell numeric>
                         <span className="font-mono font-bold text-brand-400">
-                          {item.predicted_fitness_score ? item.predicted_fitness_score.toFixed(1) : '72.0'} / 100
+                          {item.predicted_fitness_score !== undefined ? `${item.predicted_fitness_score.toFixed(1)} / 100` : '—'}
                         </span>
                       </DataTableCell>
                       <DataTableCell>
@@ -1169,7 +1281,8 @@ export default function CoachDashboard() {
             </DataTable>
           </Card>
         </div>
-      )}
+        )
+      })()}
 
       {/* VIEW 6: COMPETITIONS */}
       {activeTab === 'competitions' && (

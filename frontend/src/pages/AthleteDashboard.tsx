@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react'
 import SidebarLayout, { type SidebarNavItem } from '../components/layout/SidebarLayout'
 import api from '../api/client'
+import { buildWorkloadSeries } from '../utils/workload'
+import { formatApiError } from '../utils/error'
 import {
   StatCard,
   SectionHeader,
@@ -52,22 +54,22 @@ interface TrainingSession {
 
 interface AthleteProfile {
   id: number
+  user_id?: number
+  full_name: string
+  email: string
   jersey_number?: number
   playing_position?: string
   date_of_birth?: string
   height_cm?: number
   weight_kg?: number
   nationality?: string
-  user?: {
-    full_name: string
-    email: string
-  }
 }
 
 interface MLInsight {
   injury_risk_probability?: number
   risk_level?: string
   predicted_fitness_score?: number
+  acwr?: number
   recommendations?: string[]
 }
 
@@ -111,6 +113,7 @@ export default function AthleteDashboard() {
             injury_risk_probability: injuryRes?.data?.injury_risk_probability,
             risk_level: injuryRes?.data?.risk_level,
             predicted_fitness_score: perfPredRes?.data?.predicted_fitness_score,
+            acwr: injuryRes?.data?.features?.acwr,
             recommendations: recRes?.data?.recommendations || [],
           })
         } catch (err) {}
@@ -141,7 +144,7 @@ export default function AthleteDashboard() {
         setRpeMsg(null)
       }, 1200)
     } catch (err: any) {
-      setRpeMsg({ text: err.response?.data?.detail || 'Failed to submit RPE', isError: true })
+      setRpeMsg({ text: formatApiError(err, 'Failed to submit RPE'), isError: true })
     }
   }
 
@@ -150,6 +153,11 @@ export default function AthleteDashboard() {
     ? (performances.reduce((acc, p) => acc + (p.top_speed_kmh || 0), 0) / performances.length).toFixed(1)
     : '—'
   const totalDistance = performances.reduce((acc, p) => acc + (p.distance_km || 0), 0).toFixed(1)
+
+  const upcomingSessions = [...trainings]
+    .filter(s => new Date(s.scheduled_at).getTime() >= Date.now())
+    .sort((a, b) => new Date(a.scheduled_at).getTime() - new Date(b.scheduled_at).getTime())
+  const featuredSession = upcomingSessions[0] || trainings[0]
 
   // Navigation Items
   const navItems: SidebarNavItem[] = [
@@ -175,7 +183,7 @@ export default function AthleteDashboard() {
       activeTab={activeTab}
       onTabChange={setActiveTab}
       title={
-        activeTab === 'overview' ? `Welcome Back, ${profile?.user?.full_name || 'Athlete'}` :
+        activeTab === 'overview' ? `Welcome Back, ${profile?.full_name || 'Athlete'}` :
         activeTab === 'training' ? 'My Training Schedule & RPE' :
         'My Physical Performance Telemetry'
       }
@@ -198,7 +206,7 @@ export default function AthleteDashboard() {
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <StatCard
               label="Predicted Fitness"
-              value={mlData?.predicted_fitness_score ? mlData.predicted_fitness_score.toFixed(1) : '72.0'}
+              value={mlData?.predicted_fitness_score !== undefined ? mlData.predicted_fitness_score.toFixed(1) : '—'}
               unit="/100"
               icon={<TrendingUp className="w-4 h-4" />}
               variant="success"
@@ -217,7 +225,7 @@ export default function AthleteDashboard() {
             />
             <StatCard
               label="Injury Risk State"
-              value={mlData?.risk_level?.toUpperCase() || 'OPTIMAL'}
+              value={mlData?.risk_level ? `${mlData.risk_level.toUpperCase()} (${((mlData.injury_risk_probability ?? 0) * 100).toFixed(0)}%)` : 'OPTIMAL'}
               icon={<Shield className="w-4 h-4" />}
               variant={mlData?.risk_level === 'high' ? 'danger' : mlData?.risk_level === 'moderate' ? 'warning' : 'default'}
             />
@@ -234,7 +242,9 @@ export default function AthleteDashboard() {
                 />
                 <div className="p-4 rounded-xl bg-bg-elevated border border-border-subtle mb-4">
                   <div className="flex items-center justify-between mb-2">
-                    <span className="text-xs font-semibold text-text-secondary">Workload Gauge</span>
+                    <span className="text-xs font-semibold text-text-secondary">
+                      Workload Gauge {mlData?.acwr !== undefined ? `· ACWR ${mlData.acwr.toFixed(2)}` : ''}
+                    </span>
                     <Badge variant={mlData?.risk_level === 'high' ? 'danger' : mlData?.risk_level === 'moderate' ? 'warning' : 'success'}>
                       {mlData?.risk_level ? mlData.risk_level.toUpperCase() : 'SWEET SPOT'}
                     </Badge>
@@ -271,19 +281,19 @@ export default function AthleteDashboard() {
                   subtitle="Upcoming tactical preparation"
                   icon={<Calendar className="w-4 h-4" />}
                 />
-                {trainings.length > 0 ? (
+                {featuredSession ? (
                   <div className="p-4 rounded-xl bg-bg-elevated border border-border-subtle space-y-3">
                     <div className="flex items-center justify-between">
-                      <span className="font-bold text-base text-text-primary">{trainings[0].title}</span>
-                      <Badge variant="brand">{trainings[0].intensity.toUpperCase()}</Badge>
+                      <span className="font-bold text-base text-text-primary">{featuredSession.title}</span>
+                      <Badge variant="brand">{featuredSession.intensity.toUpperCase()}</Badge>
                     </div>
                     <div className="text-xs text-text-secondary flex items-center gap-2">
                       <Calendar className="w-3.5 h-3.5 text-text-tertiary" />
-                      <span>{new Date(trainings[0].scheduled_at).toLocaleString()}</span>
+                      <span>{new Date(featuredSession.scheduled_at).toLocaleString()}</span>
                     </div>
                     <div className="text-xs text-text-secondary flex items-center gap-2">
                       <Clock className="w-3.5 h-3.5 text-text-tertiary" />
-                      <span>Duration: {trainings[0].duration_min} minutes · Focus: {trainings[0].focus || 'Tactical Matchplay'}</span>
+                      <span>Duration: {featuredSession.duration_min} minutes · Focus: {featuredSession.focus || 'Tactical Matchplay'}</span>
                     </div>
                   </div>
                 ) : (
@@ -292,9 +302,9 @@ export default function AthleteDashboard() {
                   </div>
                 )}
               </div>
-              {trainings.length > 0 && (
+              {featuredSession && (
                 <button
-                  onClick={() => setRpeModalSession(trainings[0])}
+                  onClick={() => setRpeModalSession(featuredSession)}
                   className="btn-base w-full h-9 bg-brand-600 hover:bg-brand-500 text-white text-xs font-semibold mt-4"
                 >
                   <CheckCircle2 className="w-4 h-4" /> Rate Session RPE Exertion
@@ -305,6 +315,7 @@ export default function AthleteDashboard() {
 
           {/* Interactive Recharts Workload Curve */}
           <WorkloadChart
+            data={buildWorkloadSeries(performances)}
             title="My Workload & ACWR Progression"
             subtitle="7-Day Acute Load vs 28-Day Chronic Conditioning Baseline"
           />

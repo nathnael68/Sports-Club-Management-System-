@@ -64,6 +64,7 @@ class Athlete(Base):
 class FacilityType(str, Enum):
     PITCH = "pitch"
     GYM = "gym"
+    COURT = "court"
     POOL = "pool"
 
 
@@ -210,11 +211,16 @@ class MembershipPlan(str, Enum):
     STANDARD = "standard"
     PREMIUM = "premium"
     JUNIOR = "junior"
+    BASIC = "basic"
+    PRO = "pro"
+    ELITE = "elite"
 
 class MembershipStatus(str, Enum):
     ACTIVE = "active"
     EXPIRED = "expired"
     SUSPENDED = "suspended"
+    PENDING = "pending"
+    CANCELLED = "cancelled"
 
 
 class Membership(Base):

@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import SidebarLayout, { type SidebarNavItem } from '../components/layout/SidebarLayout'
 import api from '../api/client'
+import { buildWorkloadSeries } from '../utils/workload'
+import { formatApiError } from '../utils/error'
 import {
   SectionHeader,
   DataTable,
@@ -104,7 +106,7 @@ export default function AthleteProfile() {
         })
       } catch (err) {}
     } catch (err: any) {
-      setError(err.response?.data?.detail || 'Failed to load athlete profile')
+      setError(formatApiError(err, 'Failed to load athlete profile'))
     } finally {
       setLoading(false)
     }
@@ -337,6 +339,7 @@ export default function AthleteProfile() {
 
         {/* Interactive Recharts Workload Curve */}
         <WorkloadChart
+          data={buildWorkloadSeries(performances)}
           title={`${athlete.full_name}'s Workload & ACWR Progression`}
           subtitle="7-Day Acute Load vs 28-Day Chronic Baseline"
         />

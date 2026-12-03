@@ -1,3 +1,4 @@
+from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -25,8 +26,10 @@ class Settings(BaseSettings):
 
     @property
     def DATABASE_URL(self) -> str:
-        # Switch to SQLite to allow the MVP to run instantly without Postgres
-        return "sqlite:///./sportsclub.db"
+        # SQLite database absolute path relative to the backend package root
+        backend_dir = Path(__file__).resolve().parent.parent.parent
+        db_path = backend_dir / "sportsclub.db"
+        return f"sqlite:///{db_path.as_posix()}"
 
 
 settings = Settings()

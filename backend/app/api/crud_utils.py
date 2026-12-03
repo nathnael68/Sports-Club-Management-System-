@@ -44,6 +44,13 @@ def register_crud(
         db.refresh(item)
         return item
 
+    router.add_api_route(
+        f"/{{item_id}}",
+        update_item,
+        methods=["PATCH"],
+        response_model=out_schema,
+    )
+
     @router.delete(f"/{{item_id}}", status_code=204)
     def delete_item(
         item_id: int,

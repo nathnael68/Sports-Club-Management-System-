@@ -1,5 +1,6 @@
-from datetime import date
+from datetime import date, datetime, time
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_permission, require_role
@@ -103,9 +104,15 @@ def my_training(
         a.session_id
         for a in db.query(Attendance).filter(Attendance.athlete_id == athlete.id).all()
     ]
+    today_start = datetime.combine(date.today(), time.min)
     return (
         db.query(TrainingSession)
-        .filter(TrainingSession.id.in_(session_ids))
+        .filter(
+            or_(
+                TrainingSession.id.in_(session_ids),
+                TrainingSession.scheduled_at >= today_start,
+            )
+        )
         .order_by(TrainingSession.scheduled_at.desc())
         .all()
     )
